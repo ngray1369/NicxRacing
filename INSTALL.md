@@ -18,7 +18,9 @@ dropping checkpoints, then race them against the clock. A **Racing** app on the 
 
 1. Install VODKA and VISE if you haven't already, and start the game once to check that VISE loads. `vise.log`
    appears in the VODKA folder.
-2. Download this repository: on GitHub, click **Code → Download ZIP**, then extract it.
+2. Download `NicxRacing-vX.Y.Z.zip` from the latest release on the
+   [Releases page](https://github.com/ngray1369/NicxRacing/releases/latest), then extract it. (Or, for the latest
+   unreleased code, click **Code → Download ZIP** on the repository page.)
 3. Copy the contents of the extracted folder into VISE's `scripts` folder:
 
    ```
@@ -37,13 +39,15 @@ dropping checkpoints, then race them against the clock. A **Racing** app on the 
 
    `street_race_creator.luau` must sit directly in `scripts\`. VISE only starts scripts in that folder; everything
    else loads from `lib\racing\`. Don't rename it either, because your saved races are stored under that name.
+   (With **Code → Download ZIP**, everything is inside a `NicxRacing-main` folder: copy what's inside it, not the
+   folder itself, and you can leave out the `.md` files.)
 4. Start the game from VODKA and load a save. `vise.log` should show
    `street_race: ready: N saved races (F2 opens the menu)`.
 
-Or from PowerShell, after extracting the ZIP to your Downloads folder:
+Or from PowerShell, with the release zip in your Downloads folder (change the version to match):
 
 ```powershell
-Copy-Item -Recurse -Force "$env:USERPROFILE\Downloads\NicxRacing-main\*" "$env:LOCALAPPDATA\VODKA\scripts\" -Exclude .git*,*.md
+Expand-Archive -Force "$env:USERPROFILE\Downloads\NicxRacing-v1.1.0.zip" "$env:LOCALAPPDATA\VODKA\scripts"
 ```
 
 ## Controls
