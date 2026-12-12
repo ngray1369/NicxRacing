@@ -48,6 +48,17 @@ local STATUS_FRAC = 0.085
 -- ("Racing", RB, race_phone_prompt.luau) and F3 instead. True puts the icon
 -- back (stock icon; picking it opens the app).
 local GRID_ICON = false
+-- On a VISE build with the Ober additions (phone.app_focus present) the tile
+-- goes on the grid with our own picture, as Ober Driver does it, whatever
+-- GRID_ICON says. That build's grid shows no names: the focused app's name is
+-- in the pill under it, which phone.app_focus(id) gives to us.
+local function patched_vise(): boolean
+    local g = vise.gameui :: any
+    return type(g) == "table" and type(g.phone) == "table" and type(g.phone.app_focus) == "function"
+end
+local function grid_on(): boolean
+    return GRID_ICON or patched_vise()
+end
 local FONT_BOLD = "lib/racing/fonts/Inter-Bold.otf"
 local FONT_REG = "lib/racing/fonts/Inter-Regular.otf"
 
@@ -1183,6 +1194,45 @@ return function(ctx: any)
     -- WITHOUT sending a focus message, so forgetting it here made the first
     -- select on our icon do nothing (seen in game: worked on the second try).
     local focused_id: number? = nil
+    local focused_slot: number? = nil -- word 1 of that focus message
+    local focus_logged = 0 -- focus messages logged (the first few)
+    local pill_ours = false -- our name is in the Ober build's pill
+
+    -- Whether a focus (word 2 the tile's id, word 1 its slot) is our tile. On
+    -- stock VISE our id is reported; Ober's build reports the template the tile
+    -- was cloned from, so there it is told apart by its slot (phone.app_slot).
+    local function is_our_focus(id: number?, slot: number?): boolean
+        if id == nil or id == 0 or grid_id == nil then
+            return false
+        end
+        if id == (grid_id :: number) % 4294967296 then
+            return true
+        end
+        local p = phone_api()
+        if slot ~= nil and p ~= nil and type(p.app_slot) == "function" then
+            local ok, s = pcall(p.app_slot, grid_id)
+            return ok and type(s) == "number" and s >= 0 and s == slot
+        end
+        return false
+    end
+
+    -- The Ober build's pill under the grid: our name while our tile has the
+    -- focus, the game's otherwise.
+    local function set_pill(on: boolean)
+        if on == pill_ours or grid_id == nil then
+            return
+        end
+        local p = phone_api()
+        if p == nil or type(p.app_focus) ~= "function" then
+            return
+        end
+        pill_ours = on
+        local ok, done, err = pcall(p.app_focus, if on then grid_id else 0)
+        if not ok or not done then
+            log("phone app: pill " .. tostring(on) .. ": " .. tostring(if ok then done else "error")
+                .. " " .. tostring(if ok then err else done))
+        end
+    end
     local ignored_logged = 0 -- selects not taken as ours, logged (the first few)
     local last_msg: string? = nil
     local ev_broken = false
@@ -1219,9 +1269,20 @@ return function(ctx: any)
         last_msg = key
 
         if kind == EV.focus then
-            focused_id = id
+            -- rows inside an app report 0: the last tile focus stays
+            if id ~= 0 then
+                focused_id = id
+                focused_slot = buffer.readu32(buf, 4)
+                local ours = is_our_focus(focused_id, focused_slot)
+                if focus_logged < 6 and grid_id ~= nil then
+                    focus_logged += 1
+                    log(string.format("phone app: focus slot %d id 0x%08X (ours 0x%08X): %s", focused_slot :: number,
+                        id, (grid_id :: number) % 4294967296, if ours then "ours" else "not ours"))
+                end
+                set_pill(ours)
+            end
         elseif kind == EV.button and id == EV.select then
-            if not GRID_ICON then
+            if not grid_on() then
                 return false -- no icon of ours on the grid
             end
             if grid_id == nil then
@@ -1231,7 +1292,7 @@ return function(ctx: any)
                 log("phone app: a select before the Racing app had its id; ignored")
                 return false
             end
-            local ours = focused_id ~= nil and focused_id == (grid_id :: number) % 4294967296
+            local ours = is_our_focus(focused_id, focused_slot)
             if not ours and ignored_logged < 8 then
                 ignored_logged += 1
                 log(string.format("phone app: a select on another icon (focus %s, ours 0x%08X)",
@@ -1273,7 +1334,7 @@ return function(ctx: any)
         if grid_id ~= nil then
             return true
         end
-        if not GRID_ICON then
+        if not grid_on() then
             return false
         end
         local p = phone_api()
@@ -1287,12 +1348,17 @@ return function(ctx: any)
         if not Icon.ensure() then
             return false -- the icon first, so the app never lands with the stock one
         end
-        local ok, id = pcall(p.app_add, "nicx_racing", "Racing", Icon.key)
+        local ok, id, err, queued = pcall(p.app_add, "nicx_racing", "Racing", Icon.key)
         if Icon.key ~= nil and not (ok and type(id) == "number")
-            and string.find(string.lower(tostring(id)), "icon", 1, true) ~= nil then
-            log("phone app: the phone refused the icon (" .. tostring(id) .. "); using the stock one")
+            and string.find(string.lower(tostring(id) .. " " .. tostring(err)), "icon", 1, true) ~= nil then
+            log("phone app: the phone refused the icon (" .. tostring(id) .. ", " .. tostring(err) .. "); using the stock one")
             Icon.drop()
-            ok, id = pcall(p.app_add, "nicx_racing", "Racing", nil)
+            ok, id, err, queued = pcall(p.app_add, "nicx_racing", "Racing", nil)
+        end
+        -- (the Ober build queues the app while the phone is closed and gives
+        -- its id as the third value)
+        if ok and not (type(id) == "number" and id ~= 0) and type(queued) == "number" and queued ~= 0 then
+            id = queued
         end
         if ok and type(id) == "number" then
             grid_id = id
@@ -1310,7 +1376,7 @@ return function(ctx: any)
         -- the icon on the phone's home grid: retried until the bridge takes it,
         -- quickly while the phone is open (the app lands at the open, and its
         -- id is needed to tell a pick of our icon from any other)
-        if grid_id == nil and GRID_ICON then
+        if grid_id == nil and grid_on() then
             grid_tried -= dt
             if grid_tried <= 0 then
                 grid_tried = if RacePhone.phone_open() then 0.5 else 5.0
@@ -1322,6 +1388,7 @@ return function(ctx: any)
             Prompt.update(false)
             release_wait = false
             last_msg = nil -- (focused_id is kept: see its declaration)
+            set_pill(false)
             app.visible = false -- the phone was put away
             phone_ent = nil
             track = nil
@@ -1599,6 +1666,7 @@ return function(ctx: any)
 
     function RacePhone.unload()
         rt_stop()
+        pcall(set_pill, false)
         local p = phone_api()
         if grid_id ~= nil and p ~= nil and type(p.app_remove) == "function" then
             pcall(p.app_remove, grid_id)

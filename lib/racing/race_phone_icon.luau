@@ -33,6 +33,16 @@ local ENABLED = false -- true: our picture (see above); false: the stock icon
 -- nil after the test.
 local TEST_STOCK_KEY: string? = nil -- the test ("0x6FC7906F07CE87BA") crashed the game at the phone's open
 
+-- The way Ober Driver (v0.1.1) gets its own icon: it runs on a VISE build with
+-- extra phone calls (armaku-mods/VISE, "VISE with the Ober additions"), loads
+-- its PNG with picture_load and gives that key straight to phone.app_add, with
+-- no picture_bind. That build is told apart by phone.app_focus (stock 0.4.0
+-- has none). On it the icon is on whatever ENABLED says above.
+local function patched_vise(): boolean
+    local g = vise.gameui :: any
+    return type(g) == "table" and type(g.phone) == "table" and type(g.phone.app_focus) == "function"
+end
+
 local PATH = "lib/racing/icons/racing_icon.png" -- 256 x 256, round
 local NAME = "nicx_racing_icon"
 local MAX_TRIES = 6 -- picture_load attempts (the caller retries every 0.5 to 5 s)
@@ -53,9 +63,33 @@ return function(log: (string) -> ())
             return true
         end
         local g = vise.gameui :: any
-        if not ENABLED and TEST_STOCK_KEY == nil then
-            stock("custom icon off")
+        local patched = patched_vise()
+        if not ENABLED and TEST_STOCK_KEY == nil and not patched then
+            stock("custom icon off (this VISE has no phone.app_focus: not the build with the Ober additions)")
             return true
+        end
+        if patched and TEST_STOCK_KEY == nil then
+            -- Ober's way: the loaded picture's key goes to app_add as it is
+            if type(g.picture_load) ~= "function" then
+                stock("this VISE cannot load pictures")
+                return true
+            end
+            tries += 1
+            local name = if tries == 1 then NAME else NAME .. "_" .. tostring(tries)
+            local okl, key, why = pcall(g.picture_load, PATH, name)
+            if okl and key then
+                state = "ready"
+                Icon.key = key
+                log("phone app: icon picture " .. tostring(key) .. " loaded for the Racing icon (VISE with phone.app_focus)")
+                return true
+            end
+            local reason = tostring(if okl then why else key)
+            if tries >= MAX_TRIES then
+                stock("icon picture not loaded (" .. reason .. ")")
+                return true
+            end
+            log("phone app: icon picture not loaded yet (" .. reason .. ")")
+            return false
         end
         if type(g) ~= "table" or type(g.picture_load) ~= "function" or type(g.picture_bind) ~= "function" then
             stock("this VISE cannot bind pictures")

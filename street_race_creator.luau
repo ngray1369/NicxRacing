@@ -6,6 +6,6 @@
 --
 -- VISE reloads a script when this file changes, not when a file in lib/ does:
 -- after editing the racing files with the game running, bump the number below.
--- revision 66
+-- revision 67
 
 require("racing/street_race_creator")
